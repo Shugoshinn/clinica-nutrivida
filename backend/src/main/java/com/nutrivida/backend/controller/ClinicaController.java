@@ -50,6 +50,12 @@ public class ClinicaController {
         return ResponseEntity.ok(nuevaFicha);
     }
 
+    @PutMapping("/fichas/{id}")
+    public ResponseEntity<FichaNutricional> actualizarFicha(@PathVariable Long id,
+                                                             @Valid @RequestBody FichaNutricional ficha) {
+        return ResponseEntity.ok(clinicaService.actualizarFicha(id, ficha));
+    }
+
     @GetMapping("/fichas")
     public ResponseEntity<List<FichaNutricional>> listarFichas() {
         List<FichaNutricional> fichas = clinicaService.listarFichas();

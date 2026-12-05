@@ -92,8 +92,34 @@ public class ClinicaService {
         ficha.setImc(null);
         ficha.setClasificacionImc(null);
         FichaNutricional fichaGuardada = fichaRepository.save(ficha);
-        eventPublisher.publicarFicha(FichaEvent.from(fichaGuardada));
+        publicarEvaluacionSiTieneDatos(fichaGuardada);
         return fichaGuardada;
+    }
+
+    public FichaNutricional actualizarFicha(Long id, FichaNutricional nuevosDatos) {
+        FichaNutricional ficha = fichaRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Ficha no encontrada"));
+
+        // Se actualizan los datos editables sin reemplazar el resto de la ficha.
+        ficha.setPacienteRut(nuevosDatos.getPacienteRut());
+        ficha.setMotivoConsulta(nuevosDatos.getMotivoConsulta());
+        ficha.setAntecedentes(nuevosDatos.getAntecedentes());
+        ficha.setPesoActual(nuevosDatos.getPesoActual());
+        ficha.setEstatura(nuevosDatos.getEstatura());
+        ficha.setImc(null);
+        ficha.setClasificacionImc(null);
+
+        FichaNutricional fichaActualizada = fichaRepository.save(ficha);
+        publicarEvaluacionSiTieneDatos(fichaActualizada);
+        return fichaActualizada;
+    }
+
+    private void publicarEvaluacionSiTieneDatos(FichaNutricional ficha) {
+        // Kafka solo puede calcular el IMC cuando existen peso y estatura válidos.
+        if (ficha.getPesoActual() != null && ficha.getPesoActual() > 0
+                && ficha.getEstatura() != null && ficha.getEstatura() > 0) {
+            eventPublisher.publicarFicha(FichaEvent.from(ficha));
+        }
     }
 
     public List<FichaNutricional> listarFichas() {
