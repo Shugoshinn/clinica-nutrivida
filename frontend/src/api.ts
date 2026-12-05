@@ -82,6 +82,8 @@ export const clinicApi = {
   fichas: () => request<Ficha[]>('/fichas'),
   crearFicha: (ficha: Ficha) =>
     request<Ficha>('/fichas', { method: 'POST', body: JSON.stringify(ficha) }),
+  actualizarFicha: (id: number, ficha: Ficha) =>
+    request<Ficha>(`/fichas/${id}`, { method: 'PUT', body: JSON.stringify(ficha) }),
   reservas: async () => {
     const reservas = await request<Array<Reserva & { nutricionistaNombre?: string }>>('/reservas');
     return reservas.map(({ nutricionistaNombre, ...reserva }) => ({

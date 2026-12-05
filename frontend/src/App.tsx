@@ -93,6 +93,7 @@ function HomePage() {
   const [notice, setNotice] = useState('');
   const [reserva, setReserva] = useState<Reserva>({ tipoAtencion: '', modalidad: '', fecha: '', hora: '', pacienteNombre: '' });
   const [nuevaFicha, setNuevaFicha] = useState<Ficha>({ pacienteRut: '', motivoConsulta: '', antecedentes: '', pesoActual: null, estatura: null });
+  const [fichaEnEdicion, setFichaEnEdicion] = useState<Ficha | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -151,19 +152,59 @@ function HomePage() {
 
   async function submitFicha(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!nuevaFicha.pacienteRut || !nuevaFicha.pesoActual || !nuevaFicha.estatura) return setNotice('El RUT, el peso y la estatura son obligatorios.');
+    if (!nuevaFicha.pacienteRut.trim()) return setNotice('El RUT del paciente es obligatorio.');
+    if (nuevaFicha.pesoActual !== null && nuevaFicha.pesoActual <= 0) return setNotice('El peso debe ser mayor que cero.');
+    if (nuevaFicha.estatura !== null && (nuevaFicha.estatura < 50 || nuevaFicha.estatura > 250)) return setNotice('La estatura debe estar entre 50 y 250 cm.');
     try {
       await clinicApi.crearFicha(nuevaFicha);
-      setNotice('¡Ficha creada! La evaluación nutricional (IMC) se calcula en segundo plano.');
+      setNotice(nuevaFicha.pesoActual && nuevaFicha.estatura ? '¡Ficha creada! La evaluación nutricional (IMC) se calcula en segundo plano.' : '¡Ficha creada! Puedes completar el peso y la estatura más adelante para calcular el IMC.');
       setNuevaFicha({ pacienteRut: '', motivoConsulta: '', antecedentes: '', pesoActual: null, estatura: null });
       setFichas(await clinicApi.fichas());
-      // El consumidor Kafka completa el IMC de forma asíncrona; se refresca la tabla unos segundos después
-      window.setTimeout(() => {
-        clinicApi.fichas().then(setFichas).catch((error: unknown) => console.error('Error al cargar fichas:', error));
-      }, 3000);
+      // El consumidor Kafka completa el IMC de forma asíncrona cuando hay peso y estatura.
+      if (nuevaFicha.pesoActual && nuevaFicha.estatura) {
+        window.setTimeout(() => {
+          clinicApi.fichas().then(setFichas).catch((error: unknown) => console.error('Error al cargar fichas:', error));
+        }, 3000);
+      }
     } catch (error) {
       console.error('Error al guardar la ficha:', error);
       setNotice('Hubo un error al guardar la ficha.');
+    }
+  }
+
+  function startEditingFicha(ficha: Ficha) {
+    setFichaEnEdicion({ ...ficha });
+    setNotice('');
+  }
+
+  async function saveFichaChanges(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!fichaEnEdicion?.id) return;
+    if (fichaEnEdicion.pesoActual !== null && fichaEnEdicion.pesoActual <= 0) {
+      return setNotice('El peso debe ser mayor que cero.');
+    }
+    if (fichaEnEdicion.estatura !== null && (fichaEnEdicion.estatura < 50 || fichaEnEdicion.estatura > 250)) {
+      return setNotice('La estatura debe estar entre 50 y 250 cm.');
+    }
+
+    setIsSubmitting(true);
+    try {
+      await clinicApi.actualizarFicha(fichaEnEdicion.id, fichaEnEdicion);
+      setFichaEnEdicion(null);
+      setFichas(await clinicApi.fichas());
+      setNotice(fichaEnEdicion.pesoActual && fichaEnEdicion.estatura
+        ? 'Ficha actualizada. El IMC se está calculando nuevamente.'
+        : 'Ficha actualizada. Completa peso y estatura para habilitar el cálculo del IMC.');
+      if (fichaEnEdicion.pesoActual && fichaEnEdicion.estatura) {
+        window.setTimeout(() => {
+          clinicApi.fichas().then(setFichas).catch((error: unknown) => console.error('Error al actualizar fichas:', error));
+        }, 3000);
+      }
+    } catch (error) {
+      console.error('Error al actualizar la ficha:', error);
+      setNotice('No fue posible actualizar la ficha. Intenta nuevamente.');
+    } finally {
+      setIsSubmitting(false);
     }
   }
 
@@ -237,14 +278,20 @@ function HomePage() {
         </main>
       </>}
 
-      {isAuthenticated && role === 'Nutricionista' && <main className="workspace content-section"><div className="section-heading"><div><p className="eyebrow">Área profesional</p><h1>Panel de nutricionista</h1></div><p>Gestión de pacientes y fichas nutricionales.</p></div><section className="workspace-panel"><h2>Nueva ficha nutricional</h2><form onSubmit={submitFicha} className="field-grid ficha-form">
+      {isAuthenticated && role === 'Nutricionista' && <main className="workspace content-section"><div className="section-heading"><div><p className="eyebrow">Área profesional</p><h1>Panel de nutricionista</h1></div><p>Gestión de pacientes y fichas nutricionales.</p></div><section className="workspace-panel"><h2>Nueva ficha nutricional</h2><p className="form-hint">Si todavía no tienes el peso o la estatura, puedes dejar esos campos vacíos y completarlos después.</p><form onSubmit={submitFicha} className="field-grid ficha-form">
         <label>RUT del paciente<input required value={nuevaFicha.pacienteRut} placeholder="11.111.111-1" onChange={(event) => setNuevaFicha({ ...nuevaFicha, pacienteRut: event.target.value })} /></label>
         <label>Motivo de consulta<input required value={nuevaFicha.motivoConsulta} onChange={(event) => setNuevaFicha({ ...nuevaFicha, motivoConsulta: event.target.value })} /></label>
         <label>Antecedentes médicos<input value={nuevaFicha.antecedentes} onChange={(event) => setNuevaFicha({ ...nuevaFicha, antecedentes: event.target.value })} /></label>
-        <label>Peso actual (kg)<input required min="1" type="number" value={nuevaFicha.pesoActual ?? ''} onChange={(event) => setNuevaFicha({ ...nuevaFicha, pesoActual: Number(event.target.value) || null })} /></label>
-        <label>Estatura (cm)<input required min="50" max="250" type="number" value={nuevaFicha.estatura ?? ''} onChange={(event) => setNuevaFicha({ ...nuevaFicha, estatura: Number(event.target.value) || null })} /></label>
+        <label>Peso actual (kg)<input min="1" step="0.1" type="number" value={nuevaFicha.pesoActual ?? ''} onChange={(event) => setNuevaFicha({ ...nuevaFicha, pesoActual: event.target.value === '' ? null : Number(event.target.value) })} /></label>
+        <label>Estatura (cm)<input min="50" max="250" type="number" value={nuevaFicha.estatura ?? ''} onChange={(event) => setNuevaFicha({ ...nuevaFicha, estatura: event.target.value === '' ? null : Number(event.target.value) })} /></label>
         <button className="button button-green" type="submit">Guardar ficha <span>↗</span></button>
-      </form></section><section className="workspace-panel"><h2>Fichas registradas</h2><div className="table-scroll"><table><thead><tr><th>ID</th><th>RUT paciente</th><th>Motivo de consulta</th><th>Antecedentes</th><th>Peso / estatura</th><th>IMC</th></tr></thead><tbody>{fichas.map((ficha) => <tr key={ficha.id}><td>{ficha.id}</td><td>{ficha.pacienteRut}</td><td>{ficha.motivoConsulta}</td><td>{ficha.antecedentes}</td><td>{ficha.pesoActual} kg{ficha.estatura ? ` / ${ficha.estatura} cm` : ''}</td><td>{ficha.imc ? <><strong>{ficha.imc}</strong> <small>{ficha.clasificacionImc}</small></> : 'En cálculo'}</td></tr>)}</tbody></table></div>{fichas.length === 0 && <p className="empty-state">No hay fichas disponibles.</p>}</section></main>}
+      </form></section>
+      {fichaEnEdicion && <section className="workspace-panel"><h2>Completar ficha #{fichaEnEdicion.id}</h2><p className="form-hint">Ingresa los datos pendientes. El IMC se calculará automáticamente cuando ambos estén disponibles.</p><form onSubmit={saveFichaChanges} className="field-grid ficha-form">
+        <label>Peso actual (kg)<input min="1" step="0.1" type="number" value={fichaEnEdicion.pesoActual ?? ''} onChange={(event) => setFichaEnEdicion({ ...fichaEnEdicion, pesoActual: event.target.value === '' ? null : Number(event.target.value) })} /></label>
+        <label>Estatura (cm)<input min="50" max="250" type="number" value={fichaEnEdicion.estatura ?? ''} onChange={(event) => setFichaEnEdicion({ ...fichaEnEdicion, estatura: event.target.value === '' ? null : Number(event.target.value) })} /></label>
+        <div className="form-actions"><button className="button button-green" type="submit" disabled={isSubmitting}>{isSubmitting ? 'Guardando...' : 'Guardar cambios'}</button><button className="button button-text" type="button" onClick={() => setFichaEnEdicion(null)}>Cancelar</button></div>
+      </form></section>}
+      <section className="workspace-panel"><h2>Fichas registradas</h2><div className="table-scroll"><table><thead><tr><th>ID</th><th>RUT paciente</th><th>Motivo de consulta</th><th>Antecedentes</th><th>Peso / estatura</th><th>IMC</th><th>Acción</th></tr></thead><tbody>{fichas.map((ficha) => <tr key={ficha.id}><td>{ficha.id}</td><td>{ficha.pacienteRut}</td><td>{ficha.motivoConsulta}</td><td>{ficha.antecedentes || '—'}</td><td>{ficha.pesoActual != null ? `${ficha.pesoActual} kg` : 'Pendiente'} / {ficha.estatura != null ? `${ficha.estatura} cm` : 'Pendiente'}</td><td>{ficha.imc != null ? <><strong>{ficha.imc}</strong> <small>{ficha.clasificacionImc}</small></> : ficha.pesoActual != null && ficha.estatura != null ? 'En cálculo' : 'Pendiente de datos'}</td><td>{ficha.pesoActual == null || ficha.estatura == null ? <button className="button button-small" type="button" onClick={() => startEditingFicha(ficha)}>Completar ficha</button> : <button className="button button-small button-outline" type="button" onClick={() => startEditingFicha(ficha)}>Editar</button>}</td></tr>)}</tbody></table></div>{fichas.length === 0 && <p className="empty-state">No hay fichas disponibles.</p>}</section></main>}
 
       {isAuthenticated && role === 'Secretaria' && <main className="workspace content-section"><div className="section-heading"><div><p className="eyebrow">Área de recepción</p><h1>Reservas de pacientes</h1></div><button className="button button-green" onClick={refreshReservations}>Actualizar lista <span>↻</span></button></div><section className="workspace-panel"><div className="table-scroll"><table><thead><tr><th>Paciente</th><th>Fecha</th><th>Hora</th><th>Atención</th><th>Nutricionista</th><th>Acción</th></tr></thead><tbody>{reservas.map((item) => <tr key={item.id}><td>{item.pacienteNombre}</td><td>{item.fecha}</td><td>{item.hora}</td><td>{item.tipoAtencion}</td><td>{item.nutricionista ? <strong>{item.nutricionista}</strong> : <select aria-label={`Asignar nutricionista a ${item.pacienteNombre}`} value={item.nutricionistaTemp ?? ''} onChange={(event) => setReservas((current) => current.map((row) => row.id === item.id ? { ...row, nutricionistaTemp: event.target.value } : row))}><option value="">Selecciona</option>{nutritionists.map((nutritionist) => <option key={nutritionist.id} value={nutritionist.nombre}>{nutritionist.nombre}</option>)}</select>}</td><td>{item.nutricionista ? <span className="assigned">Asignado</span> : <button className="button button-small" onClick={() => assignNutritionist(item)}>Confirmar</button>}</td></tr>)}</tbody></table></div>{reservas.length === 0 && <p className="empty-state">No hay reservas por mostrar.</p>}</section></main>}
     </SiteLayout>
